@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>C:\Users\joseg\AppData\Local\Temp\VSCodeNotifier_obj\</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>C:\Users\joseg\AppData\Local\Temp\VSCodeNotifier_obj\</MSBuildProjectExtensionsPath>
+    <OutputPath>C:\Users\joseg\AppData\Local\Temp\VSCodeNotifier_bin\</OutputPath>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,11 @@
+# Build outputs and binaries
+*.exe
+*.dll
+*.pdb
+bin/
+obj/
+
+# Visual Studio & VS Code user files
+*.user
+.vs/
+.vscode/
