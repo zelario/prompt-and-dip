@@ -22,24 +22,25 @@ namespace VSCodeFocusNotifier
             using var penBorder = new Pen(Color.FromArgb(0, 95, 160), 2f);
             g.DrawEllipse(penBorder, 2, 2, 60, 60);
 
-            // Clean, bold white back / return arrow (retroceder)
-            PointF[] arrowPoints = new PointF[]
-            {
-                new PointF(17f, 32f), // Tip pointing left
-                new PointF(31f, 18f), // Top wing
-                new PointF(31f, 26f), // Top inner shoulder
-                new PointF(47f, 26f), // Top right stem
-                new PointF(47f, 38f), // Bottom right stem
-                new PointF(31f, 38f), // Bottom inner shoulder
-                new PointF(31f, 46f)  // Bottom wing
-            };
+            // Clean, bold curved return arrow
+            using var path = new GraphicsPath();
+            path.AddLine(11.5f, 26.5f, 25.0f, 15.0f);
+            path.AddLine(25.0f, 15.0f, 25.0f, 22.0f);
+            // Outer arch starting horizontally from (25, 22)
+            path.AddBezier(25.0f, 22.0f, 38.0f, 22.0f, 49.0f, 29.0f, 49.0f, 42.0f);
+            // Rounded tail cap
+            path.AddArc(41.0f, 38.0f, 8.0f, 8.0f, 0, 180);
+            // Inner arch ending horizontally at (25, 31)
+            path.AddBezier(41.0f, 42.0f, 41.0f, 33.0f, 34.0f, 31.0f, 25.0f, 31.0f);
+            path.AddLine(25.0f, 31.0f, 25.0f, 38.0f);
+            path.CloseFigure();
 
             using var brushWhite = new SolidBrush(Color.White);
-            g.FillPolygon(brushWhite, arrowPoints);
+            g.FillPath(brushWhite, path);
 
             // Smooth outline on the arrow
             using var penWhite = new Pen(Color.White, 1f) { LineJoin = LineJoin.Round };
-            g.DrawPolygon(penWhite, arrowPoints);
+            g.DrawPath(penWhite, path);
 
             IntPtr hIcon = bmp.GetHicon();
             return Icon.FromHandle(hIcon);
