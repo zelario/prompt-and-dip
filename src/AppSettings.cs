@@ -13,7 +13,7 @@ namespace VSCodeFocusNotifier
 
         private static readonly string ConfigDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "ShamelessAhh"
+            "PromptAndDip"
         );
 
         private static readonly string ConfigFilePath = Path.Combine(ConfigDirectory, "settings.json");
@@ -60,11 +60,11 @@ namespace VSCodeFocusNotifier
                     string appPath = Environment.ProcessPath ?? "";
                     if (enable && !string.IsNullOrEmpty(appPath))
                     {
-                        key.SetValue("ShamelessAhh", $"\"{appPath}\" --minimized");
+                        key.SetValue("PromptAndDip", $"\"{appPath}\" --minimized");
                     }
                     else
                     {
-                        key.DeleteValue("ShamelessAhh", false);
+                        key.DeleteValue("PromptAndDip", false);
                     }
                 }
             }

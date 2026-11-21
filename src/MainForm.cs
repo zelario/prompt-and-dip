@@ -38,7 +38,7 @@ namespace VSCodeFocusNotifier
 
         private void InitializeUI()
         {
-            Text = "Shameless Ahh";
+            Text = "Prompt And Dip";
             Size = new Size(490, 155);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -95,7 +95,7 @@ namespace VSCodeFocusNotifier
             _trayIcon = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "Shameless Ahh",
+                Text = "Prompt And Dip",
                 Visible = true,
                 ContextMenuStrip = _trayMenu
             };
@@ -220,7 +220,7 @@ namespace VSCodeFocusNotifier
             if (success && target != null)
             {
                 _totalTriggers++;
-                _trayIcon.Text = $"Shameless Ahh ({_totalTriggers} triggers)";
+                _trayIcon.Text = $"Prompt And Dip ({_totalTriggers} triggers)";
             }
         }
 
@@ -261,7 +261,7 @@ namespace VSCodeFocusNotifier
 
                 if (!_hasShownMinimizeTip)
                 {
-                    _trayIcon.ShowBalloonTip(2500, "Shameless Ahh", "App is running in background. Click tray icon to open.", ToolTipIcon.Info);
+                    _trayIcon.ShowBalloonTip(2500, "Prompt And Dip", "App is running in background. Click tray icon to open.", ToolTipIcon.Info);
                     _hasShownMinimizeTip = true;
                 }
                 return;

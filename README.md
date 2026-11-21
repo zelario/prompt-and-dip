@@ -1,4 +1,4 @@
-# Shameless Ahh
+# Prompt And Dip
 
 Automatically manages Visual Studio Code focus: minimizes VS Code when you send a prompt, and restores/maximizes it to full screen when a notification arrives.
 
@@ -11,7 +11,7 @@ Automatically manages Visual Studio Code focus: minimizes VS Code when you send 
 
 ## How to Use
 
-1. Run `ShamelessAhh.exe`.
+1. Run `PromptAndDip.exe`.
 2. Toggle your desired options; settings are saved automatically.
 3. Close the window to keep it running in the system tray.
 4. Right-click the tray icon to toggle features or select **Exit** to quit.

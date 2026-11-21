@@ -8,7 +8,7 @@ namespace VSCodeFocusNotifier
 {
     static class Program
     {
-        private const string AppMutexName = "Local\\ShamelessAhh_SingleInstanceMutex";
+        private const string AppMutexName = "Local\\PromptAndDip_SingleInstanceMutex";
 
         [STAThread]
         static void Main(string[] args)
@@ -64,7 +64,7 @@ namespace VSCodeFocusNotifier
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Execution error: {ex.Message}", "Shameless Ahh", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"Execution error: {ex.Message}", "Prompt And Dip", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }
