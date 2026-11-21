@@ -14,7 +14,8 @@ namespace VSCodeFocusNotifier
         // Tray
         private NotifyIcon _trayIcon = null!;
         private ContextMenuStrip _trayMenu = null!;
-        private ToolStripMenuItem _trayMenuToggle = null!;
+        private ToolStripMenuItem _trayMenuAutoFocus = null!;
+        private ToolStripMenuItem _trayMenuAutoMinimize = null!;
 
         // Window controls
         private CheckBox _chkAutoFocus = null!;
@@ -38,7 +39,7 @@ namespace VSCodeFocusNotifier
         private void InitializeUI()
         {
             Text = "Shameless Ahh";
-            Size = new Size(490, 230);
+            Size = new Size(490, 155);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -49,7 +50,7 @@ namespace VSCodeFocusNotifier
             var appIcon = IconHelper.CreateAppIcon();
             Icon = appIcon;
 
-            // Setup Tray Menu
+            // Setup Tray Menu (Right-click)
             _trayMenu = new ContextMenuStrip();
             _trayMenu.BackColor = Color.FromArgb(37, 37, 38);
             _trayMenu.ForeColor = Color.White;
@@ -57,7 +58,7 @@ namespace VSCodeFocusNotifier
             var itemOpen = new ToolStripMenuItem("Settings", null, (s, e) => ShowDashboard());
             itemOpen.Font = new Font(itemOpen.Font, FontStyle.Bold);
 
-            _trayMenuToggle = new ToolStripMenuItem("Auto-Focus Enabled", null, (s, e) =>
+            _trayMenuAutoFocus = new ToolStripMenuItem("Auto-Focus Enabled", null, (s, e) =>
             {
                 _settings.AutoFocusEnabled = !_settings.AutoFocusEnabled;
                 _settings.Save();
@@ -68,13 +69,26 @@ namespace VSCodeFocusNotifier
                 Checked = _settings.AutoFocusEnabled
             };
 
+            _trayMenuAutoMinimize = new ToolStripMenuItem("Auto-Minimize Enabled", null, (s, e) =>
+            {
+                _settings.AutoMinimizeOnPrompt = !_settings.AutoMinimizeOnPrompt;
+                _settings.Save();
+                _chkAutoMinimizeOnPrompt.Checked = _settings.AutoMinimizeOnPrompt;
+                UpdateUIStatus();
+            })
+            {
+                Checked = _settings.AutoMinimizeOnPrompt
+            };
+
             var itemExit = new ToolStripMenuItem("Exit", null, (s, e) =>
             {
                 QuitApplication();
             });
 
             _trayMenu.Items.Add(itemOpen);
-            _trayMenu.Items.Add(_trayMenuToggle);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add(_trayMenuAutoFocus);
+            _trayMenu.Items.Add(_trayMenuAutoMinimize);
             _trayMenu.Items.Add(new ToolStripSeparator());
             _trayMenu.Items.Add(itemExit);
 
@@ -86,7 +100,7 @@ namespace VSCodeFocusNotifier
                 ContextMenuStrip = _trayMenu
             };
 
-            // Open window on either single-click or double-click
+            // Open window on either single-click or double-click on tray icon
             _trayIcon.MouseClick += (s, e) =>
             {
                 if (e.Button == MouseButtons.Left)
@@ -104,7 +118,7 @@ namespace VSCodeFocusNotifier
                 AutoScroll = false
             };
 
-            int y = 16;
+            int y = 14;
 
             _chkAutoFocus = new CheckBox
             {
@@ -113,6 +127,12 @@ namespace VSCodeFocusNotifier
                 AutoSize = true,
                 Location = new Point(20, y),
                 ForeColor = Color.White
+            };
+            _chkAutoFocus.CheckedChanged += (s, e) =>
+            {
+                _settings.AutoFocusEnabled = _chkAutoFocus.Checked;
+                _settings.Save();
+                UpdateUIStatus();
             };
             pnlBody.Controls.Add(_chkAutoFocus);
             y += 32;
@@ -125,6 +145,12 @@ namespace VSCodeFocusNotifier
                 Location = new Point(20, y),
                 ForeColor = Color.White
             };
+            _chkAutoMinimizeOnPrompt.CheckedChanged += (s, e) =>
+            {
+                _settings.AutoMinimizeOnPrompt = _chkAutoMinimizeOnPrompt.Checked;
+                _settings.Save();
+                UpdateUIStatus();
+            };
             pnlBody.Controls.Add(_chkAutoMinimizeOnPrompt);
             y += 32;
 
@@ -136,49 +162,13 @@ namespace VSCodeFocusNotifier
                 Location = new Point(20, y),
                 ForeColor = Color.White
             };
+            _chkStartWithWindows.CheckedChanged += (s, e) =>
+            {
+                _settings.StartWithWindows = _chkStartWithWindows.Checked;
+                _settings.Save();
+                UpdateUIStatus();
+            };
             pnlBody.Controls.Add(_chkStartWithWindows);
-            y += 40;
-
-            // Bottom Buttons Panel
-            var pnlButtons = new Panel
-            {
-                Location = new Point(20, y),
-                Size = new Size(430, 36)
-            };
-
-            // Save Button
-            var btnSave = new Button
-            {
-                Text = "Save Settings",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = Color.FromArgb(0, 122, 204),
-                FlatStyle = FlatStyle.Flat,
-                Size = new Size(140, 34),
-                Location = new Point(0, 0),
-                Cursor = Cursors.Hand
-            };
-            btnSave.FlatAppearance.BorderSize = 0;
-            btnSave.Click += (s, e) => SaveSettingsFromUI();
-
-            // Exit Application Button
-            var btnExit = new Button
-            {
-                Text = "Exit Application",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = Color.FromArgb(180, 40, 40),
-                FlatStyle = FlatStyle.Flat,
-                Size = new Size(140, 34),
-                Location = new Point(155, 0),
-                Cursor = Cursors.Hand
-            };
-            btnExit.FlatAppearance.BorderSize = 0;
-            btnExit.Click += (s, e) => QuitApplication();
-
-            pnlButtons.Controls.Add(btnSave);
-            pnlButtons.Controls.Add(btnExit);
-            pnlBody.Controls.Add(pnlButtons);
 
             Controls.Add(pnlBody);
         }
@@ -234,21 +224,10 @@ namespace VSCodeFocusNotifier
             }
         }
 
-        private void SaveSettingsFromUI()
-        {
-            _settings.AutoFocusEnabled = _chkAutoFocus.Checked;
-            _settings.AutoMinimizeOnPrompt = _chkAutoMinimizeOnPrompt.Checked;
-            _settings.StartWithWindows = _chkStartWithWindows.Checked;
-
-            _settings.Save();
-            UpdateUIStatus();
-
-            MessageBox.Show("Settings saved successfully.", "Shameless Ahh", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-
         private void UpdateUIStatus()
         {
-            _trayMenuToggle.Checked = _settings.AutoFocusEnabled;
+            _trayMenuAutoFocus.Checked = _settings.AutoFocusEnabled;
+            _trayMenuAutoMinimize.Checked = _settings.AutoMinimizeOnPrompt;
         }
 
         public void ShowDashboard()
