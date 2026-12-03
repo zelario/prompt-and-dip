@@ -43,8 +43,11 @@ namespace VSCodeFocusNotifier
                     Directory.CreateDirectory(ConfigDirectory);
                 }
 
+                // Write to a temporary file and swap it in, so a crash mid-write never leaves a corrupt settings file.
                 string json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(ConfigFilePath, json);
+                string tempPath = ConfigFilePath + ".tmp";
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, ConfigFilePath, overwrite: true);
                 ApplyStartupRegistry(StartWithWindows);
             }
             catch { }
