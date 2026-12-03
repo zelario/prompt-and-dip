@@ -7,9 +7,13 @@ namespace VSCodeFocusNotifier
 {
     public class MainForm : Form
     {
+        // The same "agent finished" event can arrive from a transcript and from a Windows notification.
+        private static readonly TimeSpan FocusDedupWindow = TimeSpan.FromSeconds(3);
+        private const int MinimizeDelayMs = 300;
+
         private readonly AppSettings _settings;
         private readonly NotificationListenerService _notificationListener;
-        private readonly PromptSentListenerService _promptListener;
+        private readonly AgentActivityListenerService _agentListener;
 
         // Tray
         private NotifyIcon _trayIcon = null!;
@@ -25,15 +29,29 @@ namespace VSCodeFocusNotifier
         private int _totalTriggers = 0;
         private bool _hasShownMinimizeTip = false;
         private bool _allowExit = false;
+        private bool _servicesStarted = false;
+        private bool _servicesStopped = false;
+        private DateTime _lastFocusUtc = DateTime.MinValue;
 
         public MainForm(AppSettings settings)
         {
             _settings = settings;
-            _notificationListener = new NotificationListenerService(_settings);
-            _promptListener = new PromptSentListenerService(_settings);
+            _notificationListener = new NotificationListenerService();
+            _agentListener = new AgentActivityListenerService();
 
             InitializeUI();
-            SetupServices();
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+
+            // Start listening only once the window handle exists, so every event can be marshalled to the UI thread.
+            if (!_servicesStarted)
+            {
+                _servicesStarted = true;
+                SetupServices();
+            }
         }
 
         private void InitializeUI()
@@ -173,52 +191,64 @@ namespace VSCodeFocusNotifier
             Controls.Add(pnlBody);
         }
 
-        private async void SetupServices()
+        private void SetupServices()
         {
-            _notificationListener.NotificationTriggered += (source, reason) =>
-            {
-                try
-                {
-                    if (IsHandleCreated && !IsDisposed)
-                    {
-                        BeginInvoke(() => ExecuteFocus(source, reason));
-                    }
-                    else
-                    {
-                        ExecuteFocus(source, reason);
-                    }
-                }
-                catch { }
-            };
+            _notificationListener.NotificationTriggered += (source, payload) => RunOnUiThread(() => ExecuteFocus(source, payload));
+            _agentListener.PromptSent += workspace => RunOnUiThread(OnPromptSent);
+            _agentListener.AgentFinished += workspace => RunOnUiThread(() => ExecuteFocus("Agent", workspace));
 
-            _promptListener.PromptSent += () =>
-            {
-                try
-                {
-                    if (_settings.AutoMinimizeOnPrompt)
-                    {
-                        Task.Delay(300).ContinueWith(_ => WindowFocusManager.MinimizeTarget());
-                    }
-                }
-                catch { }
-            };
-
-            await _notificationListener.StartAsync();
-            _promptListener.Start();
+            _notificationListener.Start();
+            _agentListener.Start();
 
             UpdateUIStatus();
         }
 
-        public void ExecuteFocus(string source, string reason)
+        /// <summary>Services raise events on background threads; all UI and window work happens on the UI thread.</summary>
+        private void RunOnUiThread(Action action)
+        {
+            try
+            {
+                if (IsHandleCreated && !IsDisposed)
+                {
+                    BeginInvoke(action);
+                }
+            }
+            catch (InvalidOperationException) { } // Includes ObjectDisposedException: the form is closing.
+        }
+
+        private async void OnPromptSent()
+        {
+            try
+            {
+                if (!_settings.AutoMinimizeOnPrompt) return;
+
+                // Give the editor a moment to finish handling the submit before minimizing it.
+                await Task.Delay(MinimizeDelayMs);
+                if (_settings.AutoMinimizeOnPrompt)
+                {
+                    WindowFocusManager.MinimizeTarget();
+                }
+            }
+            catch { }
+        }
+
+        public void ExecuteFocus(string source, string hint)
         {
             if (!_settings.AutoFocusEnabled && !source.Equals("Manual", StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            bool success = WindowFocusManager.FocusTarget(out var target, reason);
+            DateTime now = DateTime.UtcNow;
+            if (now - _lastFocusUtc < FocusDedupWindow)
+            {
+                return;
+            }
+
+            bool success = WindowFocusManager.FocusTarget(out var target, hint);
             if (success && target != null)
             {
+                _lastFocusUtc = now;
                 _totalTriggers++;
                 _trayIcon.Text = $"Prompt And Dip ({_totalTriggers} triggers)";
             }
@@ -241,20 +271,14 @@ namespace VSCodeFocusNotifier
         public void QuitApplication()
         {
             _allowExit = true;
-            _notificationListener?.Dispose();
-            _promptListener?.Dispose();
-            if (_trayIcon != null)
-            {
-                _trayIcon.Visible = false;
-                _trayIcon.Dispose();
-            }
-            Environment.Exit(0);
+            Close();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // Closing the window always minimizes to the System Tray unless explicitly exiting
-            if (!_allowExit)
+            // Closing the window by the user minimizes to the System Tray unless explicitly exiting.
+            // Windows shutdown/logoff and other close reasons must never be cancelled.
+            if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
                 Hide();
@@ -267,15 +291,19 @@ namespace VSCodeFocusNotifier
                 return;
             }
 
-            _notificationListener?.Dispose();
-            _promptListener?.Dispose();
-            if (_trayIcon != null)
-            {
-                _trayIcon.Visible = false;
-                _trayIcon.Dispose();
-            }
+            StopServices();
+            base.OnFormClosing(e);
+        }
 
-            Environment.Exit(0);
+        private void StopServices()
+        {
+            if (_servicesStopped) return;
+            _servicesStopped = true;
+
+            _notificationListener.Dispose();
+            _agentListener.Dispose();
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
         }
     }
 }

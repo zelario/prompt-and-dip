@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
 
 namespace VSCodeFocusNotifier
@@ -12,38 +11,39 @@ namespace VSCodeFocusNotifier
         public event Action<string, string>? NotificationTriggered;
         public event Action<string>? StatusChanged;
 
-        private readonly AppSettings _settings;
         private readonly string _dbPath;
         private FileSystemWatcher? _watcher;
         private System.Threading.Timer? _pollTimer;
+
+        // -1 = baseline not read yet; the first successful check only records the baseline, so
+        // notifications that already existed are never replayed as new ones.
         private long _lastMaxOrder = -1;
-        private bool _isDisposed;
+        private volatile bool _isDisposed;
         private readonly object _checkLock = new();
 
         public bool IsListening { get; private set; }
 
-        public NotificationListenerService(AppSettings settings)
+        public NotificationListenerService()
         {
-            _settings = settings;
             _dbPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 @"Microsoft\Windows\Notifications\wpndatabase.db"
             );
         }
 
-        public Task<bool> StartAsync()
+        public bool Start()
         {
-            if (_isDisposed) return Task.FromResult(false);
+            if (_isDisposed) return false;
 
             try
             {
                 if (!File.Exists(_dbPath))
                 {
                     StatusChanged?.Invoke("Base de notificações do Windows não encontrada.");
-                    return Task.FromResult(false);
+                    return false;
                 }
 
-                _lastMaxOrder = GetCurrentMaxOrder();
+                _lastMaxOrder = GetCurrentMaxOrder() ?? -1;
 
                 // Watch wpndatabase for real-time notification events
                 string dbDir = Path.GetDirectoryName(_dbPath)!;
@@ -62,16 +62,17 @@ namespace VSCodeFocusNotifier
 
                 IsListening = true;
                 StatusChanged?.Invoke("Monitor de notificações do Windows ativo");
-                return Task.FromResult(true);
+                return true;
             }
             catch (Exception ex)
             {
                 StatusChanged?.Invoke($"Erro ao iniciar monitor: {ex.Message}");
-                return Task.FromResult(false);
+                return false;
             }
         }
 
-        private long GetCurrentMaxOrder()
+        /// <summary>Returns the highest notification order, 0 for an empty table, or null if the database could not be read.</summary>
+        private long? GetCurrentMaxOrder()
         {
             try
             {
@@ -92,9 +93,12 @@ namespace VSCodeFocusNotifier
                 {
                     return Convert.ToInt64(result);
                 }
+                return 0;
             }
-            catch { }
-            return 0;
+            catch
+            {
+                return null;
+            }
         }
 
         private void CheckForNewNotifications()
@@ -104,6 +108,13 @@ namespace VSCodeFocusNotifier
 
             try
             {
+                if (_lastMaxOrder < 0)
+                {
+                    long? baseline = GetCurrentMaxOrder();
+                    if (baseline.HasValue) _lastMaxOrder = baseline.Value;
+                    return;
+                }
+
                 string connStr = new SqliteConnectionStringBuilder
                 {
                     DataSource = _dbPath,
@@ -164,7 +175,11 @@ namespace VSCodeFocusNotifier
 
         private static bool CheckIfMatches(string appId, string payload)
         {
+            // Each toast is stored twice: the toast itself and an empty condensed copy. Only the toast counts.
+            if (string.IsNullOrWhiteSpace(payload)) return false;
+
             string combined = $"{appId} {payload}".ToLowerInvariant();
+
 
             // Match ANY notification originating from Visual Studio Code
             return combined.Contains("visual studio") ||

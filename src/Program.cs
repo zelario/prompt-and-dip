@@ -15,37 +15,25 @@ namespace VSCodeFocusNotifier
         {
             bool startMinimized = args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
 
-            // Terminate any previous/stale instances running in background
-            try
+            using var mutex = new Mutex(true, AppMutexName, out bool ownsMutex);
+
+            if (!ownsMutex)
             {
-                using var currentProcess = Process.GetCurrentProcess();
-                var otherInstances = Process.GetProcessesByName(currentProcess.ProcessName)
-                    .Where(p => p.Id != currentProcess.Id)
-                    .ToList();
-
-                if (otherInstances.Count > 0)
+                if (startMinimized)
                 {
-                    if (startMinimized)
-                    {
-                        // Startup launch: another instance is already running
-                        return;
-                    }
+                    // Startup launch: another instance is already running
+                    return;
+                }
 
-                    // User explicitly launched the exe: replace any stale/hidden background instances
-                    foreach (var p in otherInstances)
-                    {
-                        try
-                        {
-                            p.Kill();
-                            p.WaitForExit(1000);
-                        }
-                        catch { }
-                    }
+                // User explicitly launched the exe: replace the stale/hidden background instance
+                KillOtherInstances();
+                ownsMutex = TryAcquire(mutex);
+                if (!ownsMutex)
+                {
+                    MessageBox.Show("Another instance of Prompt And Dip is still running.", "Prompt And Dip", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
                 }
             }
-            catch { }
-
-            using var mutex = new Mutex(true, AppMutexName);
 
             try
             {
@@ -65,6 +53,45 @@ namespace VSCodeFocusNotifier
             catch (Exception ex)
             {
                 MessageBox.Show($"Execution error: {ex.Message}", "Prompt And Dip", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+        }
+
+        private static void KillOtherInstances()
+        {
+            try
+            {
+                using var currentProcess = Process.GetCurrentProcess();
+                foreach (var p in Process.GetProcessesByName(currentProcess.ProcessName).Where(p => p.Id != currentProcess.Id))
+                {
+                    try
+                    {
+                        p.Kill();
+                        p.WaitForExit(1000);
+                    }
+                    catch { }
+                    finally
+                    {
+                        p.Dispose();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static bool TryAcquire(Mutex mutex)
+        {
+            try
+            {
+                return mutex.WaitOne(TimeSpan.FromSeconds(5));
+            }
+            catch (AbandonedMutexException)
+            {
+                // The previous owner was terminated; this thread now owns the mutex.
+                return true;
             }
         }
     }
