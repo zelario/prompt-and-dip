@@ -140,7 +140,7 @@ namespace VSCodeFocusNotifier
 
             _chkAutoFocus = new CheckBox
             {
-                Text = "Enable Auto-Focus (restore & maximize VS Code on notification)",
+                Text = "Enable Auto-Focus (restore & maximize VS Code when agent finishes)",
                 Checked = _settings.AutoFocusEnabled,
                 AutoSize = true,
                 Location = new Point(20, y),

@@ -11,15 +11,14 @@ namespace VSCodeFocusNotifier
 {
     /// <summary>
     /// Watches the local transcripts written by coding agents (Claude Code and Antigravity)
-    /// and reports when the user sends a prompt and, for Claude Code, when the agent has really
-    /// finished working (Antigravity's end of task comes from its Windows notification).
+    /// and reports when the user sends a prompt and when the agent has really finished working.
     ///
-    /// Claude Code can end a turn while work it started is still running in the background
-    /// (a background command or agent): it stops and is woken again when that work completes.
-    /// Such a pause is not the end of the task, so a
-    /// finished turn only counts while no background work is pending. If background work never
-    /// reports back (a dev server, for example), the turn counts as finished once the transcript
-    /// has been quiet for <see cref="QuietTimeout"/>.
+    /// Both agents can end a turn while work they started is still running in the background
+    /// (a background command or subagent): they stop and are woken again when that work completes.
+    /// Such a pause is not the end of the task, so a finished turn only counts while no background
+    /// work is pending (except when the agent explicitly asks the user a question). If background
+    /// work never reports back (a dev server, for example), the turn counts as finished once the
+    /// transcript has been quiet for <see cref="QuietTimeout"/>.
     /// </summary>
     public sealed class AgentActivityListenerService : IDisposable
     {
@@ -40,8 +39,17 @@ namespace VSCodeFocusNotifier
         private static readonly Regex ClaudeTaskId =
             new(@"<task-id>([^<]+)</task-id>", RegexOptions.Compiled);
 
+        private static readonly Regex AntigravityBackgroundTaskStart =
+            new(@"Tool is running as a background task with task id:\s*(\S+)", RegexOptions.Compiled);
+
+        private static readonly Regex AntigravitySystemSender =
+            new(@"\bsender=(\S+)", RegexOptions.Compiled);
+
+        private static readonly Regex AntigravityTaskFinished =
+            new(@"Task id ""([^""]+)"" finished with result:", RegexOptions.Compiled);
+
         private enum Agent { ClaudeCode, Antigravity }
-        private enum Activity { None, PromptSent, Finished }
+        private enum Activity { None, PromptSent, Finished, FinishedImmediate }
 
         /// <summary>What is known about one transcript file. Guarded by <see cref="_lock"/>.</summary>
         private sealed class Transcript
@@ -64,6 +72,9 @@ namespace VSCodeFocusNotifier
 
             /// <summary>Background commands and subagents that the agent started and that have not reported back.</summary>
             public HashSet<string> PendingWork { get; } = new(StringComparer.Ordinal);
+
+            /// <summary>True once a USER_INPUT step has been seen (distinguishes main Antigravity conversations from subagents).</summary>
+            public bool HasUserInput { get; set; }
 
             public string Workspace { get; set; } = "";
 
@@ -158,6 +169,10 @@ namespace VSCodeFocusNotifier
                     {
                         detected.Add((activity, transcript.Workspace));
                     }
+                    else if (activity == Activity.FinishedImmediate)
+                    {
+                        detected.Add((Activity.Finished, transcript.Workspace));
+                    }
                     else if (activity == Activity.Finished)
                     {
                         if (transcript.PendingWork.Count == 0) detected.Add((activity, transcript.Workspace));
@@ -219,6 +234,7 @@ namespace VSCodeFocusNotifier
                     // The file was truncated or rewritten: start over.
                     transcript.Offset = 0;
                     transcript.PendingWork.Clear();
+                    transcript.HasUserInput = false;
                 }
                 if (fs.Length == transcript.Offset) return;
 
@@ -395,23 +411,111 @@ namespace VSCodeFocusNotifier
         }
 
         /// <summary>
-        /// Antigravity: only prompts are read from its transcript (a "USER_INPUT" step). Its end of task
-        /// comes from its "Agent finished" Windows notification instead: the transcript cannot tell a
-        /// final reply from a progress message written while it waits for background work.
+        /// Antigravity: main user conversations always contain "USER_INPUT" steps, whereas subagent
+        /// transcripts do not; transcripts that have never seen a "USER_INPUT" are ignored.
+        /// Background tasks are tracked from "GENERIC" (RUNNING) steps until their "SYSTEM_MESSAGE"
+        /// completion notice (or a server-restart reset, or the user's next prompt). A turn ends on a
+        /// "PLANNER_RESPONSE" (DONE) step with no tool calls, or immediately when it calls "ask_question".
         /// </summary>
         private static Activity ProcessAntigravityLine(Transcript transcript, string line, out bool isStep)
         {
             isStep = false;
-            if (!line.Contains("\"USER_INPUT\"", StringComparison.Ordinal)) return Activity.None;
+            if (!line.Contains("\"USER_INPUT\"", StringComparison.Ordinal) &&
+                !line.Contains("\"GENERIC\"", StringComparison.Ordinal) &&
+                !line.Contains("\"SYSTEM_MESSAGE\"", StringComparison.Ordinal) &&
+                !line.Contains("\"PLANNER_RESPONSE\"", StringComparison.Ordinal))
+            {
+                return Activity.None;
+            }
 
             try
             {
                 using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;
-                if (root.ValueKind == JsonValueKind.Object && GetString(root, "type") == "USER_INPUT")
+                if (root.ValueKind != JsonValueKind.Object) return Activity.None;
+
+                string type = GetString(root, "type");
+                switch (type)
                 {
-                    isStep = true;
-                    return Activity.PromptSent;
+                    case "USER_INPUT":
+                        transcript.HasUserInput = true;
+                        transcript.PendingWork.Clear();
+                        isStep = true;
+                        return Activity.PromptSent;
+
+                    case "GENERIC":
+                        if (GetString(root, "status") == "RUNNING")
+                        {
+                            string content = GetString(root, "content");
+                            if (content.Contains("Tool is running as a background task with task id:", StringComparison.Ordinal))
+                            {
+                                foreach (Match m in AntigravityBackgroundTaskStart.Matches(content))
+                                {
+                                    string id = m.Groups[1].Value.Trim();
+                                    if (id.Length > 0) transcript.PendingWork.Add(id);
+                                }
+                                isStep = true;
+                            }
+                        }
+                        return Activity.None;
+
+                    case "SYSTEM_MESSAGE":
+                    {
+                        string content = GetString(root, "content");
+                        if (content.Contains("All your subagents and background tasks have been stopped", StringComparison.Ordinal))
+                        {
+                            transcript.PendingWork.Clear();
+                            isStep = true;
+                        }
+                        foreach (Match m in AntigravitySystemSender.Matches(content))
+                        {
+                            string id = m.Groups[1].Value.Trim();
+                            if (id.Length > 0)
+                            {
+                                transcript.PendingWork.Remove(id);
+                                isStep = true;
+                            }
+                        }
+                        foreach (Match m in AntigravityTaskFinished.Matches(content))
+                        {
+                            string id = m.Groups[1].Value.Trim();
+                            if (id.Length > 0)
+                            {
+                                transcript.PendingWork.Remove(id);
+                                isStep = true;
+                            }
+                        }
+                        return Activity.None;
+                    }
+
+                    case "PLANNER_RESPONSE":
+                        if (!transcript.HasUserInput || GetString(root, "status") != "DONE")
+                        {
+                            return Activity.None;
+                        }
+
+                        isStep = true;
+
+                        if (!root.TryGetProperty("tool_calls", out var toolCalls) || toolCalls.ValueKind == JsonValueKind.Null)
+                        {
+                            return Activity.Finished;
+                        }
+
+                        if (toolCalls.ValueKind == JsonValueKind.Array)
+                        {
+                            int count = 0;
+                            foreach (var call in toolCalls.EnumerateArray())
+                            {
+                                count++;
+                                if (call.ValueKind == JsonValueKind.Object && GetString(call, "name") == "ask_question")
+                                {
+                                    return Activity.FinishedImmediate;
+                                }
+                            }
+                            if (count == 0) return Activity.Finished;
+                        }
+
+                        return Activity.None;
                 }
             }
             catch { }
