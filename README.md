@@ -21,7 +21,7 @@ Automatically manages Visual Studio Code focus: minimizes VS Code when you send 
 
 Claude Code, Antigravity, and Codex need no Windows notifications. Codex resolves the workspace folder from `session_meta` / `turn_context` and ignores subagent sessions.
 
-Claude Code and Antigravity can end a turn while a background command or agent they started is still running, then carry on when it reports back. Such a pause is not the end of the task: VS Code is only restored when no background work is pending (or immediately when Antigravity asks a question via `ask_question`). If background work never reports back (a dev server, for example), VS Code is restored once the session has been quiet for 3 minutes. Background-task notifications are not treated as prompts, and subagents are ignored.
+Claude Code and Antigravity can end a turn while a background command, subagent, or swarm worker they started is still running, then carry on when it reports back. Such a pause is not the end of the task: VS Code is only restored when no background work is pending (or immediately when Antigravity asks a question via `ask_question`). If background work never reports back (a dev server, for example), VS Code is restored once the session has been quiet for 3 minutes. Background-task notifications are not treated as prompts, and subagents are ignored.
 
 ## How to Use
 

@@ -35,12 +35,22 @@ namespace VSCodeFocusNotifier
         private static readonly TimeSpan QuietTimeout = TimeSpan.FromMinutes(3);
 
         private const int ReadChunkBytes = 1024 * 1024;
+        private const string SwarmPendingKey = "__swarm__";
 
         private static readonly Regex ClaudeTaskId =
             new(@"<task-id>([^<]+)</task-id>", RegexOptions.Compiled);
 
         private static readonly Regex AntigravityBackgroundTaskStart =
             new(@"Tool is running as a background task with task id:\s*(\S+)", RegexOptions.Compiled);
+
+        private static readonly Regex AntigravitySubagentCreated =
+            new(@"""conversationId""\s*:\s*""([^""]+)""", RegexOptions.Compiled);
+
+        private static readonly Regex AntigravitySwarmStatusAdded =
+            new(@"""status""\s*:\s*""added""", RegexOptions.Compiled);
+
+        private static readonly Regex AntigravitySwarmWorkerName =
+            new(@"""name""\s*:\s*""([^""]+)""", RegexOptions.Compiled);
 
         private static readonly Regex AntigravitySystemSender =
             new(@"\bsender=(\S+)", RegexOptions.Compiled);
@@ -457,9 +467,11 @@ namespace VSCodeFocusNotifier
                         return Activity.PromptSent;
 
                     case "GENERIC":
-                        if (GetString(root, "status") == "RUNNING")
+                    {
+                        string status = GetString(root, "status");
+                        string content = GetString(root, "content");
+                        if (status == "RUNNING")
                         {
-                            string content = GetString(root, "content");
                             if (content.Contains("Tool is running as a background task with task id:", StringComparison.Ordinal))
                             {
                                 foreach (Match m in AntigravityBackgroundTaskStart.Matches(content))
@@ -470,7 +482,36 @@ namespace VSCodeFocusNotifier
                                 isStep = true;
                             }
                         }
+                        else if (status == "DONE")
+                        {
+                            if (content.Contains("Created the following subagent:", StringComparison.Ordinal))
+                            {
+                                foreach (Match m in AntigravitySubagentCreated.Matches(content))
+                                {
+                                    string id = m.Groups[1].Value.Trim();
+                                    if (id.Length > 0)
+                                    {
+                                        transcript.PendingWork.Add(id);
+                                        isStep = true;
+                                    }
+                                }
+                            }
+                            if (AntigravitySwarmStatusAdded.IsMatch(content))
+                            {
+                                var nameMatch = AntigravitySwarmWorkerName.Match(content);
+                                if (nameMatch.Success)
+                                {
+                                    string workerName = nameMatch.Groups[1].Value.Trim();
+                                    if (workerName.Length > 0 && !IsSwarmUtilityWorker(workerName))
+                                    {
+                                        transcript.PendingWork.Add(SwarmPendingKey);
+                                        isStep = true;
+                                    }
+                                }
+                            }
+                        }
                         return Activity.None;
+                    }
 
                     case "SYSTEM_MESSAGE":
                     {
@@ -478,6 +519,11 @@ namespace VSCodeFocusNotifier
                         if (content.Contains("All your subagents and background tasks have been stopped", StringComparison.Ordinal))
                         {
                             transcript.PendingWork.Clear();
+                            isStep = true;
+                        }
+                        if (content.Contains("[swarm] new board message", StringComparison.Ordinal))
+                        {
+                            transcript.PendingWork.Remove(SwarmPendingKey);
                             isStep = true;
                         }
                         foreach (Match m in AntigravitySystemSender.Matches(content))
@@ -517,14 +563,40 @@ namespace VSCodeFocusNotifier
                         if (toolCalls.ValueKind == JsonValueKind.Array)
                         {
                             int count = 0;
+                            bool askQuestion = false;
                             foreach (var call in toolCalls.EnumerateArray())
                             {
                                 count++;
-                                if (call.ValueKind == JsonValueKind.Object && GetString(call, "name") == "ask_question")
+                                if (call.ValueKind != JsonValueKind.Object) continue;
+
+                                string callName = GetString(call, "name");
+                                if (callName == "ask_question")
                                 {
-                                    return Activity.FinishedImmediate;
+                                    askQuestion = true;
+                                }
+                                else if (callName == "send_message" &&
+                                         call.TryGetProperty("args", out var sendArgs) &&
+                                         sendArgs.ValueKind == JsonValueKind.Object)
+                                {
+                                    string recipient = UnquoteArg(GetString(sendArgs, "Recipient")).Trim();
+                                    if (recipient.Length > 0) transcript.PendingWork.Add(recipient);
+                                }
+                                else if (callName == "post_message" &&
+                                         call.TryGetProperty("args", out var postArgs) &&
+                                         postArgs.ValueKind == JsonValueKind.Object)
+                                {
+                                    string text = UnquoteArg(GetString(postArgs, "text"));
+                                    if (text.Contains('@'))
+                                    {
+                                        transcript.PendingWork.Add(SwarmPendingKey);
+                                    }
+                                    else if (text.TrimStart().StartsWith("[done]", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        transcript.PendingWork.Remove(SwarmPendingKey);
+                                    }
                                 }
                             }
+                            if (askQuestion) return Activity.FinishedImmediate;
                             if (count == 0) return Activity.Finished;
                         }
 
@@ -631,6 +703,28 @@ namespace VSCodeFocusNotifier
             catch { }
 
             return Activity.None;
+        }
+
+        private static bool IsSwarmUtilityWorker(string name) =>
+            name.Equals("monitor", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("monitor-", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("narrator", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("narrator-", StringComparison.OrdinalIgnoreCase);
+
+        private static string UnquoteArg(string value)
+        {
+            if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
+            {
+                try
+                {
+                    return JsonSerializer.Deserialize<string>(value) ?? value.Substring(1, value.Length - 2);
+                }
+                catch
+                {
+                    return value.Substring(1, value.Length - 2);
+                }
+            }
+            return value;
         }
 
         private static string GetString(JsonElement element, string name) =>
