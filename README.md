@@ -4,7 +4,7 @@ Automatically manages Visual Studio Code focus: minimizes VS Code when you send 
 
 ## Features
 
-- **Auto-Minimize on Prompt**: Minimizes VS Code when you send a prompt in Claude Code or Antigravity.
+- **Auto-Minimize on Prompt**: Minimizes VS Code when you send a prompt in Claude Code, Antigravity, or Codex.
 - **Auto-Maximize when the agent finishes**: Restores and maximizes VS Code (the window of the agent's project, when it can be identified) as soon as the agent ends its turn.
 - **Auto-Maximize on Notification**: Also restores VS Code when it shows a Windows notification, which covers agents that notify on completion.
 - **Auto-Save**: Settings save immediately upon clicking any checkbox.
@@ -16,11 +16,12 @@ Automatically manages Visual Studio Code focus: minimizes VS Code when you send 
 |---|---|---|
 | Claude Code | New user prompt in `~/.claude/projects/**/*.jsonl` | Assistant entry with `stop_reason: "end_turn"` in the same transcript |
 | Antigravity | `USER_INPUT` step in `~/.gemini/antigravity/brain/**/transcript.jsonl` | `PLANNER_RESPONSE` (`DONE`) with no pending tool calls (or an `ask_question` call) in the same transcript |
+| Codex | `user_message` in `~/.codex/sessions/**/*.jsonl` (or `$CODEX_HOME/sessions`) | `task_complete` in the same transcript |
 | Other agents | — | Only if they show a Windows notification from VS Code |
 
-Neither Claude Code nor Antigravity needs Windows notifications.
+Claude Code, Antigravity, and Codex need no Windows notifications. Codex resolves the workspace folder from `session_meta` / `turn_context` and ignores subagent sessions.
 
-Both agents can end a turn while a background command or agent they started is still running, then carry on when it reports back. Such a pause is not the end of the task: VS Code is only restored when no background work is pending (or immediately when Antigravity asks a question via `ask_question`). If background work never reports back (a dev server, for example), VS Code is restored once the session has been quiet for 3 minutes. Background-task notifications are not treated as prompts, and subagents are ignored.
+Claude Code and Antigravity can end a turn while a background command or agent they started is still running, then carry on when it reports back. Such a pause is not the end of the task: VS Code is only restored when no background work is pending (or immediately when Antigravity asks a question via `ask_question`). If background work never reports back (a dev server, for example), VS Code is restored once the session has been quiet for 3 minutes. Background-task notifications are not treated as prompts, and subagents are ignored.
 
 ## How to Use
 
