@@ -10,15 +10,15 @@ using Timer = System.Threading.Timer;
 namespace VSCodeFocusNotifier
 {
     /// <summary>
-    /// Watches the local transcripts written by coding agents (Claude Code and Antigravity)
+    /// Watches the local transcripts written by coding agents (Claude Code, Antigravity, and Codex)
     /// and reports when the user sends a prompt and when the agent has really finished working.
     ///
-    /// Both agents can end a turn while work they started is still running in the background
-    /// (a background command or subagent): they stop and are woken again when that work completes.
-    /// Such a pause is not the end of the task, so a finished turn only counts while no background
-    /// work is pending (except when the agent explicitly asks the user a question). If background
-    /// work never reports back (a dev server, for example), the turn counts as finished once the
-    /// transcript has been quiet for <see cref="QuietTimeout"/>.
+    /// Claude Code and Antigravity can end a turn while work they started is still running in the
+    /// background (a background command or subagent): they stop and are woken again when that work
+    /// completes. Such a pause is not the end of the task, so a finished turn only counts while no
+    /// background work is pending (except when the agent explicitly asks the user a question). If
+    /// background work never reports back (a dev server, for example), the turn counts as finished
+    /// once the transcript has been quiet for <see cref="QuietTimeout"/>.
     /// </summary>
     public sealed class AgentActivityListenerService : IDisposable
     {
@@ -48,7 +48,7 @@ namespace VSCodeFocusNotifier
         private static readonly Regex AntigravityTaskFinished =
             new(@"Task id ""([^""]+)"" finished with result:", RegexOptions.Compiled);
 
-        private enum Agent { ClaudeCode, Antigravity }
+        private enum Agent { ClaudeCode, Antigravity, Codex }
         private enum Activity { None, PromptSent, Finished, FinishedImmediate }
 
         /// <summary>What is known about one transcript file. Guarded by <see cref="_lock"/>.</summary>
@@ -76,6 +76,9 @@ namespace VSCodeFocusNotifier
             /// <summary>True once a USER_INPUT step has been seen (distinguishes main Antigravity conversations from subagents).</summary>
             public bool HasUserInput { get; set; }
 
+            /// <summary>True when session metadata marks this transcript as a subagent (e.g. Codex subagent threads).</summary>
+            public bool IsSubagent { get; set; }
+
             public string Workspace { get; set; } = "";
 
             /// <summary>Set while a finish is waiting for the transcript to go quiet; increments cancel it.</summary>
@@ -95,6 +98,10 @@ namespace VSCodeFocusNotifier
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             AddWatcher(Path.Combine(home, ".claude", "projects"), "*.jsonl", Agent.ClaudeCode);
             AddWatcher(Path.Combine(home, ".gemini", "antigravity", "brain"), "transcript.jsonl", Agent.Antigravity);
+
+            string codexHome = Environment.GetEnvironmentVariable("CODEX_HOME") ?? "";
+            if (string.IsNullOrWhiteSpace(codexHome)) codexHome = Path.Combine(home, ".codex");
+            AddWatcher(Path.Combine(codexHome, "sessions"), "*.jsonl", Agent.Codex);
         }
 
         private void AddWatcher(string directory, string filter, Agent agent)
@@ -156,9 +163,14 @@ namespace VSCodeFocusNotifier
 
                 ReadNewLines(transcript, (line, isLive) =>
                 {
-                    var activity = agent == Agent.ClaudeCode
-                        ? ProcessClaudeCodeLine(transcript, line, out bool isStep)
-                        : ProcessAntigravityLine(transcript, line, out isStep);
+                    Activity activity;
+                    bool isStep;
+                    if (agent == Agent.ClaudeCode)
+                        activity = ProcessClaudeCodeLine(transcript, line, out isStep);
+                    else if (agent == Agent.Antigravity)
+                        activity = ProcessAntigravityLine(transcript, line, out isStep);
+                    else
+                        activity = ProcessCodexLine(transcript, line, out isStep);
 
                     if (!isLive) return;
 
@@ -235,6 +247,7 @@ namespace VSCodeFocusNotifier
                     transcript.Offset = 0;
                     transcript.PendingWork.Clear();
                     transcript.HasUserInput = false;
+                    transcript.IsSubagent = false;
                 }
                 if (fs.Length == transcript.Offset) return;
 
@@ -516,6 +529,103 @@ namespace VSCodeFocusNotifier
                         }
 
                         return Activity.None;
+                }
+            }
+            catch { }
+
+            return Activity.None;
+        }
+
+        /// <summary>
+        /// Codex: reads session metadata for workspace and subagent detection, turn context for workspace
+        /// updates, and event messages (or top-level events) for "user_message" and "task_complete".
+        /// Subagent sessions are ignored.
+        /// </summary>
+        private static Activity ProcessCodexLine(Transcript transcript, string line, out bool isStep)
+        {
+            isStep = false;
+            if (!line.Contains("\"session_meta\"", StringComparison.Ordinal) &&
+                !line.Contains("\"turn_context\"", StringComparison.Ordinal) &&
+                !line.Contains("\"event_msg\"", StringComparison.Ordinal) &&
+                !line.Contains("\"user_message\"", StringComparison.Ordinal) &&
+                !line.Contains("\"task_complete\"", StringComparison.Ordinal))
+            {
+                return Activity.None;
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return Activity.None;
+
+                string type = GetString(root, "type");
+                if (type == "session_meta")
+                {
+                    if (root.TryGetProperty("payload", out var payload) && payload.ValueKind == JsonValueKind.Object)
+                    {
+                        string workspace = FolderName(GetString(payload, "cwd"));
+                        if (workspace.Length > 0) transcript.Workspace = workspace;
+
+                        if (GetString(payload, "parent_thread_id").Length > 0)
+                        {
+                            transcript.IsSubagent = true;
+                        }
+                        else if (payload.TryGetProperty("source", out var source))
+                        {
+                            if (source.ValueKind == JsonValueKind.String &&
+                                string.Equals(source.GetString(), "subagent", StringComparison.OrdinalIgnoreCase))
+                            {
+                                transcript.IsSubagent = true;
+                            }
+                            else if (source.ValueKind == JsonValueKind.Object &&
+                                     source.TryGetProperty("subagent", out _))
+                            {
+                                transcript.IsSubagent = true;
+                            }
+                        }
+                    }
+                    return Activity.None;
+                }
+
+                if (transcript.IsSubagent) return Activity.None;
+
+                switch (type)
+                {
+                    case "turn_context":
+                        if (root.TryGetProperty("payload", out var turnPayload) && turnPayload.ValueKind == JsonValueKind.Object)
+                        {
+                            string workspace = FolderName(GetString(turnPayload, "cwd"));
+                            if (workspace.Length > 0) transcript.Workspace = workspace;
+                            isStep = true;
+                        }
+                        return Activity.None;
+
+                    case "event_msg":
+                        if (root.TryGetProperty("payload", out var eventPayload) && eventPayload.ValueKind == JsonValueKind.Object)
+                        {
+                            string eventType = GetString(eventPayload, "type");
+                            isStep = true;
+                            if (eventType == "user_message")
+                            {
+                                transcript.PendingWork.Clear();
+                                return Activity.PromptSent;
+                            }
+                            if (eventType == "task_complete")
+                            {
+                                return Activity.Finished;
+                            }
+                        }
+                        return Activity.None;
+
+                    case "user_message":
+                        isStep = true;
+                        transcript.PendingWork.Clear();
+                        return Activity.PromptSent;
+
+                    case "task_complete":
+                        isStep = true;
+                        return Activity.Finished;
                 }
             }
             catch { }
