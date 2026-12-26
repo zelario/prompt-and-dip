@@ -65,8 +65,7 @@ namespace VSCodeFocusNotifier
             ForeColor = Color.FromArgb(230, 230, 230);
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
 
-            var appIcon = IconHelper.CreateAppIcon();
-            Icon = appIcon;
+            Icon = IconHelper.CreateAppIcon();
 
             // Setup Tray Menu (Right-click)
             _trayMenu = new ContextMenuStrip();
@@ -112,7 +111,7 @@ namespace VSCodeFocusNotifier
 
             _trayIcon = new NotifyIcon
             {
-                Icon = appIcon,
+                Icon = IconHelper.CreateTrayIcon(),
                 Text = "Prompt And Dip",
                 Visible = true,
                 ContextMenuStrip = _trayMenu
@@ -303,6 +302,9 @@ namespace VSCodeFocusNotifier
             _notificationListener.Dispose();
             _agentListener.Dispose();
             _trayIcon.Visible = false;
+            var trayIconImage = _trayIcon.Icon;
+            _trayIcon.Icon = null;
+            trayIconImage?.Dispose();
             _trayIcon.Dispose();
         }
     }
